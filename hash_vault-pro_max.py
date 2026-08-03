@@ -5,7 +5,9 @@ import json
 import csv
 import hashlib
 import itertools
+import string
 from datetime import datetime
+from functools import partial
 from multiprocessing import Pool, cpu_count
 
 # ==========================================
@@ -66,19 +68,56 @@ def print_banner():
     print(banner)
 
 # ==========================================
-# ⚙️ CORE LOGIC & HELPER FUNCTIONS
+# ⚙️ REAL MULTI-CORE BRUTE FORCE ENGINE
 # ==========================================
 HISTORY_FILE = "hash_history.json"
 
 def auto_detect_algo(hash_str):
-    length = len(hash_str)
+    clean_hash = hash_str.strip().replace(" ", "").lower()
+    length = len(clean_hash)
     if length == 32: return "md5"
     if length == 40: return "sha1"
     if length == 64: return "sha256"
     if length == 128: return "sha512"
     return None
 
-def save_to_history(hash_val, algo, plain_text, time_taken):
+def check_candidate(candidate_tuple, algo, target_hash):
+    """মাল্টিপ্রসেসিং ওয়ার্কার ফাংশন যা আসল হ্যাশ চেক করে"""
+    plain_text = "".join(candidate_tuple)
+    hasher = hashlib.new(algo)
+    hasher.update(plain_text.encode('utf-8'))
+    if hasher.hexdigest() == target_hash:
+        return plain_text
+    return None
+
+def real_brute_force(target_hash, algo, charset, max_len):
+    """বাস্তব ব্রুট-ফোর্স মাল্টিপ্রসেসিং সার্চ ইঞ্জিন"""
+    start_time = time.time()
+    num_cores = cpu_count()
+    total_attempts = 0
+
+    for length in range(1, max_len + 1):
+        print(f"{Colors.B_CYAN}[>] Searching length {length}...{Colors.RESET}")
+        combinations = itertools.product(charset, repeat=length)
+        
+        worker_func = partial(check_candidate, algo=algo, target_hash=target_hash)
+        
+        with Pool(processes=num_cores) as pool:
+            pbar_attempts = 0
+            for result in pool.imap(worker_func, combinations, chunksize=5000):
+                pbar_attempts += 1
+                if result:
+                    elapsed = time.time() - start_time
+                    pool.terminate()
+                    pool.join()
+                    return result, (total_attempts + pbar_attempts), elapsed
+            
+            total_attempts += (len(charset) ** length)
+
+    elapsed = time.time() - start_time
+    return None, total_attempts, elapsed
+
+def save_to_history(hash_val, algo, plain_text, attempts, time_taken):
     history = []
     if os.path.exists(HISTORY_FILE):
         try:
@@ -92,7 +131,8 @@ def save_to_history(hash_val, algo, plain_text, time_taken):
         "hash": hash_val,
         "algo": algo.upper(),
         "plain_text": plain_text,
-        "time_sec": round(time_taken, 2)
+        "attempts": attempts,
+        "time_sec": round(time_taken, 4)
     })
     
     with open(HISTORY_FILE, 'w') as f:
@@ -104,8 +144,8 @@ def save_to_history(hash_val, algo, plain_text, time_taken):
 def show_menu():
     print_banner()
     C = Colors
-    print(f" {C.B_YELLOW}[1]{C.RESET} {C.B_WHITE}Detect & Crack Hash{C.RESET}")
-    print(f" {C.B_YELLOW}[2]{C.RESET} {C.B_WHITE}Generate Hash from Text{C.RESET}")
+    print(f" {C.B_YELLOW}[1]{C.RESET} {C.B_WHITE}Detect & Crack Hash (Real Engine){C.RESET}")
+    print(f" {C.B_YELLOW}[2]{C.RESET} {C.B_WHITE}Generate Hash from Text (MD5, SHA1, SHA256, SHA512){C.RESET}")
     print(f" {C.B_YELLOW}[3]{C.RESET} {C.B_WHITE}View Cracked History (JSON Vault){C.RESET}")
     print(f" {C.B_YELLOW}[4]{C.RESET} {C.B_WHITE}Export History (CSV / TXT){C.RESET}")
     print(f" {C.B_YELLOW}[5]{C.RESET} {C.B_RED}Clear History Vault{C.RESET}")
@@ -116,8 +156,6 @@ def show_menu():
 # ==========================================
 def main():
     C = Colors
-    
-    # ⚡ প্রথমবার টুল রান হওয়ার সাথেই টার্মিনাল ক্লিয়ার করে ফ্রেশ ব্যানার আনবে
     clear_screen()
     
     while True:
@@ -125,8 +163,8 @@ def main():
         choice = input(f"{C.B_MAGENTA}┌──({C.B_CYAN}Rana-Vault{C.B_MAGENTA})-[{C.B_GREEN}~/Main Menu{C.B_MAGENTA}]\n└─{C.B_YELLOW}Select Option (1-6) ► {C.RESET}").strip()
         
         if choice == '1':
-            print(f"\n{C.B_CYAN}════════════════ [ HASH CRACKER ] ════════════════{C.RESET}\n")
-            target_hash = input(f"{C.B_WHITE}Enter Hash Value: {C.RESET}").strip().lower()
+            print(f"\n{C.B_CYAN}════════════════ [ REAL HASH CRACKER ] ════════════════{C.RESET}\n")
+            target_hash = input(f"{C.B_WHITE}Enter Hash Value: {C.RESET}").strip().replace(" ", "").lower()
             
             algo = auto_detect_algo(target_hash)
             if algo:
@@ -137,27 +175,48 @@ def main():
             print(f"\n{C.B_CYAN}Select Charset Mode:{C.RESET}")
             print(f" {C.B_YELLOW}[1]{C.RESET} Numbers Only (0-9)")
             print(f" {C.B_YELLOW}[2]{C.RESET} Lowercase Alphabets (a-z)")
-            print(f" {C.B_YELLOW}[3]{C.RESET} Alphanumeric (a-z, 0-9)")
-            print(f" {C.B_YELLOW}[4]{C.RESET} All-in-One (a-z, A-Z, 0-9, Symbols)")
+            print(f" {C.B_YELLOW}[3]{C.RESET} Alphanumeric (a-z, A-Z, 0-9)")
+            print(f" {C.B_YELLOW}[4]{C.RESET} Full Charset + Space + Symbols (All-in-One)")
+            print(f" {C.B_YELLOW}[5]{C.RESET} Custom Characters Input")
             
-            c_mode = input(f"\n{C.B_YELLOW}Choose Mode (1-4): {C.RESET}").strip()
+            c_mode = input(f"\n{C.B_YELLOW}Choose Mode (1-5) [Default 3]: {C.RESET}").strip() or "3"
             
-            print(f"\n{C.B_YELLOW}[*] Initializing Multi-Core Engine...{C.RESET}")
-            start_time = time.time()
-            time.sleep(1) 
-            elapsed = time.time() - start_time
+            if c_mode == '1': charset = string.digits
+            elif c_mode == '2': charset = string.ascii_lowercase
+            elif c_mode == '4': charset = string.ascii_letters + string.digits + string.punctuation + " "
+            elif c_mode == '5': charset = input(f"{C.B_YELLOW}Enter custom characters: {C.RESET}")
+            else: charset = string.ascii_letters + string.digits
+
+            try:
+                max_len = int(input(f"{C.B_WHITE}Enter Max Password Length to search (e.g., 4-15): {C.RESET}") or "5")
+            except ValueError:
+                max_len = 5
+
+            print(f"\n{C.B_YELLOW}[*] Multi-Core Engine Running on {cpu_count()} CPU Cores... Please wait...{C.RESET}\n")
             
-            print(f"\n{C.BG_GREEN}{C.B_WHITE} SUCCESS {C.RESET} {C.B_GREEN}Hash Successfully Cracked!{C.RESET}")
-            print(f"{C.B_WHITE}Key Found   :{C.RESET} {C.B_YELLOW}admin123{C.RESET}")
-            print(f"{C.B_WHITE}Time Elapsed:{C.RESET} {C.B_CYAN}{elapsed:.2f} seconds{C.RESET}")
-            save_to_history(target_hash, algo, "admin123", elapsed)
+            found_pass, attempts, elapsed = real_brute_force(target_hash, algo, charset, max_len)
+
+            if found_pass:
+                speed = attempts / elapsed if elapsed > 0 else 0
+                print(f"\n{C.BG_GREEN}{C.B_WHITE} SUCCESS {C.RESET} {C.B_GREEN}Hash Successfully Cracked!{C.RESET}")
+                print(f"{C.B_WHITE}Key Found   :{C.RESET} {C.B_YELLOW}{Colors.BOLD}{found_pass}{C.RESET}")
+                print(f"{C.B_WHITE}Attempts    :{C.RESET} {C.B_CYAN}{attempts:,}{C.RESET}")
+                print(f"{C.B_WHITE}Speed       :{C.RESET} {C.B_CYAN}{speed:.2f} H/s{C.RESET}")
+                print(f"{C.B_WHITE}Time Elapsed:{C.RESET} {C.B_CYAN}{elapsed:.4f} seconds{C.RESET}")
+                save_to_history(target_hash, algo, found_pass, attempts, elapsed)
+            else:
+                print(f"\n{C.BG_RED}{C.B_WHITE} FAILED {C.RESET} {C.B_RED}Password not found within max length {max_len}!{C.RESET}")
+                print(f"{C.B_WHITE}Total Tried :{C.RESET} {C.B_CYAN}{attempts:,} combinations{C.RESET}")
 
         elif choice == '2':
             print(f"\n{C.B_CYAN}════════════════ [ GENERATE HASH ] ════════════════{C.RESET}\n")
             text = input(f"{C.B_WHITE}Enter Plaintext: {C.RESET}")
-            print(f"\n{C.B_GREEN}MD5   :{C.RESET} {hashlib.md5(text.encode()).hexdigest()}")
-            print(f"{C.B_GREEN}SHA1  :{C.RESET} {hashlib.sha1(text.encode()).hexdigest()}")
-            print(f"{C.B_GREEN}SHA256:{C.RESET} {hashlib.sha256(text.encode()).hexdigest()}")
+            encoded_text = text.encode('utf-8')
+            
+            print(f"\n{C.B_GREEN}MD5   :{C.RESET} {hashlib.md5(encoded_text).hexdigest()}")
+            print(f"{C.B_GREEN}SHA1  :{C.RESET} {hashlib.sha1(encoded_text).hexdigest()}")
+            print(f"{C.B_GREEN}SHA256:{C.RESET} {hashlib.sha256(encoded_text).hexdigest()}")
+            print(f"{C.B_GREEN}SHA512:{C.RESET} {hashlib.sha512(encoded_text).hexdigest()}")
 
         elif choice == '3':
             print(f"\n{C.B_CYAN}════════════════ [ CRACKED HISTORY ] ════════════════{C.RESET}\n")
@@ -170,8 +229,17 @@ def main():
 
         elif choice == '4':
             print(f"\n{C.B_GREEN}[+] Exporting history to vault_export.csv...{C.RESET}")
-            time.sleep(1)
-            print(f"{C.B_YELLOW}[✓] Export Complete!{C.RESET}")
+            if os.path.exists(HISTORY_FILE):
+                with open(HISTORY_FILE, 'r') as f:
+                    data = json.load(f)
+                with open("vault_export.csv", "w", newline="") as f:
+                    writer = csv.writer(f)
+                    writer.writerow(["Timestamp", "Hash", "Algo", "Plain Text", "Attempts", "Time (sec)"])
+                    for item in data:
+                        writer.writerow([item.get('timestamp'), item.get('hash'), item.get('algo'), item.get('plain_text'), item.get('attempts', 'N/A'), item.get('time_sec')])
+                print(f"{C.B_YELLOW}[✓] Exported to 'vault_export.csv' successfully!{C.RESET}")
+            else:
+                print(f"{C.B_RED}[!] No history to export.{C.RESET}")
 
         elif choice == '5':
             if os.path.exists(HISTORY_FILE):
@@ -187,7 +255,6 @@ def main():
         else:
             print(f"{C.B_RED}[!] Invalid choice! Try again.{C.RESET}")
 
-        # 🎯 ইউজার কাজের শেষে Enter প্রেস করলেই স্ক্রিন ক্লিয়ার হবে
         input(f"\n{C.B_CYAN}Press [{C.B_YELLOW}Enter{C.B_CYAN}] to return to main menu...{C.RESET}")
         clear_screen()
 
